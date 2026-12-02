@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Célula animal 3D interactiva</title>
+<style>
+  :root{--bg:#0b1020;--panel:rgba(18,24,48,.82);--tx:#eef1ff;--mut:#9aa6d1;--ac:#7cc4ff}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:radial-gradient(ellipse at 50% 35%,#1b2650 0%,#0b1020 70%);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;touch-action:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+  header{position:fixed;top:0;left:0;right:0;padding:calc(env(safe-area-inset-top,0px) + 12px) 16px 0;pointer-events:none}
+  h1{margin:0;font-size:1.15rem;font-weight:650;letter-spacing:.2px}
+  header p{margin:2px 0 0;font-size:.8rem;color:var(--mut)}
+  .tools{position:fixed;top:calc(env(safe-area-inset-top,0px) + 62px);right:12px;display:flex;flex-direction:column;gap:8px}
+  .tools button{background:var(--panel);color:var(--tx);border:1px solid rgba(255,255,255,.14);border-radius:12px;padding:8px 12px;font-size:.78rem;cursor:pointer;backdrop-filter:blur(8px)}
+  .tools button.on{border-color:var(--ac);color:var(--ac)}
+  #card{position:fixed;left:12px;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 74px);max-width:520px;margin:0 auto;background:var(--panel);border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:14px 16px;backdrop-filter:blur(10px);transition:opacity .25s,transform .25s}
+  #card.hide{opacity:0;transform:translateY(10px);pointer-events:none}
+  #card h2{margin:0 0 6px;font-size:1.05rem;display:flex;align-items:center;gap:8px}
+  #card h2 i{width:12px;height:12px;border-radius:50%;display:inline-block}
+  #card p{margin:0 0 6px;font-size:.88rem;line-height:1.4}
+  #card .fun{color:var(--mut);font-size:.8rem}
+  #card .x{position:absolute;top:8px;right:10px;background:none;border:0;color:var(--mut);font-size:1.2rem;cursor:pointer}
+  #bar{position:fixed;left:0;right:0;bottom:0;padding:10px 10px calc(env(safe-area-inset-bottom,0px) + 10px);display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;background:linear-gradient(transparent,rgba(11,16,32,.9) 40%)}
+  #bar::-webkit-scrollbar{display:none}
+  .chip{flex:0 0 auto;display:flex;align-items:center;gap:7px;background:var(--panel);color:var(--tx);border:1px solid rgba(255,255,255,.14);border-radius:999px;padding:8px 13px;font-size:.8rem;cursor:pointer;white-space:nowrap}
+  .chip i{width:10px;height:10px;border-radius:50%}
+  .chip.sel{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac) inset}
+  #err{position:fixed;inset:0;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;color:var(--mut)}
+</style>
+</head>
+<body>
+<header><h1>Célula animal en 3D</h1><p>Arrastra para girar · pellizca para acercar · toca una parte</p></header>
+<div class="tools">
+  <button id="bCut">Cortar célula</button>
+  <button id="bSpin" class="on">Giro auto</button>
+  <button id="bReset">Reiniciar</button>
+</div>
+<div id="card" class="hide"><button class="x" id="cardX" aria-label="Cerrar">×</button><h2><i id="cDot"></i><span id="cName"></span></h2><p id="cFun"></p><p class="fun" id="cFact"></p></div>
+<div id="bar"></div>
+<div id="err">No se pudo cargar el motor 3D. Revisa tu conexión e inténtalo de nuevo.</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function(){
+if(!window.THREE){document.getElementById('err').style.display='flex';return;}
+
+var PARTS={
+ membrana:{n:'Membrana plasmática',c:'#f4a6b8',f:'Envuelve la célula y controla qué entra y qué sale. Es una doble capa de lípidos con proteínas que actúan como puertas y sensores.',d:'Es tan delgada (≈7 nm) que haría falta apilar unas 10 000 para igualar el grosor de una hoja de papel.'},
+ nucleo:{n:'Núcleo',c:'#7a8cff',f:'Guarda el ADN y dirige la actividad de la célula decidiendo qué genes se leen. Está rodeado por una envoltura con poros.',d:'Si estirases el ADN de una sola célula humana mediría cerca de 2 metros.'},
+ nucleolo:{n:'Nucleolo',c:'#3d4bb8',f:'Zona densa dentro del núcleo donde se fabrican las subunidades de los ribosomas.',d:'No tiene membrana propia: es una región organizada por las moléculas que lo forman.'},
+ mito:{n:'Mitocondria',c:'#ff8a5c',f:'Produce la mayor parte del ATP, la “moneda de energía” de la célula, mediante la respiración celular. Sus pliegues internos son las crestas.',d:'Tiene su propio ADN y se hereda casi siempre por línea materna.'},
+ rer:{n:'Retículo endoplasmático rugoso',c:'#d98cc0',f:'Red de sacos aplanados cubiertos de ribosomas. Fabrica y pliega proteínas que se exportan o van a las membranas.',d:'Es “rugoso” por los ribosomas pegados a su superficie.'},
+ rel:{n:'Retículo endoplasmático liso',c:'#e7c26a',f:'Red de tubos sin ribosomas. Sintetiza lípidos, metaboliza sustancias y almacena calcio.',d:'En las células musculares se especializa en liberar calcio para contraer el músculo.'},
+ golgi:{n:'Aparato de Golgi',c:'#ffb347',f:'Pila de sacos que modifica, clasifica y empaqueta proteínas y lípidos en vesículas para enviarlos a su destino.',d:'Se le puede ver como la “oficina de correos” de la célula.'},
+ liso:{n:'Lisosomas',c:'#8bd36b',f:'Vesículas con enzimas digestivas que degradan restos celulares, bacterias y orgánulos viejos.',d:'Su interior es muy ácido (pH ≈ 4,5–5).'},
+ ribo:{n:'Ribosomas libres',c:'#e8e8f0',f:'Pequeñas máquinas que leen el ARN mensajero y ensamblan proteínas aminoácido por aminoácido.',d:'Una célula puede tener millones de ribosomas.'},
+ centri:{n:'Centriolos',c:'#7fd6e8',f:'Par de cilindros de microtúbulos que organizan el huso durante la división celular.',d:'Los dos centriolos del par están colocados en ángulo recto.'},
+ vacu:{n:'Vacuolas',c:'#9fd4ff',f:'Pequeños compartimentos que almacenan agua, nutrientes o desechos. En las células animales son pequeñas y numerosas.',d:'En las células vegetales hay una vacuola central enorme.'}
+};
+var ORDER=['membrana','nucleo','nucleolo','mito','rer','rel','golgi','liso','ribo','centri','vacu'];
+
+var scene=new THREE.Scene();
+var camera=new THREE.PerspectiveCamera(45,1,.1,100);
+var renderer;
+try{renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});}catch(e){document.getElementById('err').style.display='flex';return;}
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+renderer.localClippingEnabled=true;
+document.body.insertBefore(renderer.domElement,document.body.firstChild);
+
+scene.add(new THREE.AmbientLight(0xffffff,.55));
+scene.add(new THREE.HemisphereLight(0xbcd0ff,0x30204a,.6));
+var key=new THREE.DirectionalLight(0xffffff,.9);key.position.set(4,6,8);scene.add(key);
+var rim=new THREE.PointLight(0x7aa0ff,.8,40);rim.position.set(-6,-3,-5);scene.add(rim);
+
+var cell=new THREE.Group();scene.add(cell);
+var groups={};
+var selected=null;
+
+function rng(s){return function(){s|=0;s=s+0x6D2B79F5|0;var t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
+var rand=rng(7);
+function M(color,o){o=o||{};var m=new THREE.MeshStandardMaterial(Object.assign({color:color,roughness:.45,metalness:.05,emissive:color,emissiveIntensity:0},o));return m;}
+function reg(id,g){g.userData.id=id;cell.add(g);groups[id]=g;return g;}
+function mesh(geo,mat,pos,scl){var m=new THREE.Mesh(geo,mat);if(pos)m.position.set(pos[0],pos[1],pos[2]);if(scl)m.scale.set(scl[0],scl[1],scl[2]);return m;}
+
+var CELL=new THREE.Vector3(3,2.55,2.85);
+var NUC=new THREE.Vector3(-.5,.3,0);
+
+/* Membrana */
+var clipPlane=new THREE.Plane(new THREE.Vector3(0,0,-1),0);
+var worldPlane=new THREE.Plane();
+var memMat=M(PARTS.membrana.c,{transparent:true,opacity:.22,side:THREE.DoubleSide,depthWrite:false,roughness:.2,clippingPlanes:[]});
+var mem=mesh(new THREE.SphereGeometry(1,64,48),memMat,null,[CELL.x,CELL.y,CELL.z]);
+mem.userData.shell=true;
+reg('membrana',new THREE.Group()).add(mem);
+
+/* Núcleo */
+var g=reg('nucleo',new THREE.Group());g.position.copy(NUC);
+var env=mesh(new THREE.SphereGeometry(1,48,36),M(PARTS.nucleo.c,{transparent:true,opacity:.38,roughness:.3,depthWrite:false}),null,[1,1,1]);env.userData.shell=true;g.add(env);
+var chrom=mesh(new THREE.TorusKnotGeometry(.5,.07,160,10,2,3),M('#c9a7ff'),null,[.9,.9,.9]);g.add(chrom);
+for(var i=0;i<14;i++){var a=i/14*Math.PI*2,b=Math.acos(2*rand()-1);var p=mesh(new THREE.CylinderGeometry(.06,.06,.03,10),M('#101840'),[Math.sin(b)*Math.cos(a)*.99,Math.cos(b)*.99,Math.sin(b)*Math.sin(a)*.99]);p.lookAt(0,0,0);p.rotateX(Math.PI/2);g.add(p);}
+var g2=reg('nucleolo',new THREE.Group());g2.position.set(NUC.x+.28,NUC.y-.1,.05);
+g2.add(mesh(new THREE.SphereGeometry(.27,32,24),M(PARTS.nucleolo.c)));
+
+/* Mitocondrias */
+var gm=reg('mito',new THREE.Group());
+[[1.5,1.0,.6,.4],[-2.0,-.2,.9,-.5],[1.0,.2,-1.5,.9],[-1.9,1.3,-.8,.2],[.6,-1.0,1.3,-.8]].forEach(function(t){
+  var m=new THREE.Group();m.position.set(t[0],t[1],t[2]);m.rotation.set(t[3],t[3]*1.7,t[3]*.6);
+  m.add(mesh(new THREE.SphereGeometry(1,32,24),M(PARTS.mito.c,{transparent:true,opacity:.55,depthWrite:false}),null,[.62,.28,.28]));
+  var pts=[];for(var k=0;k<=24;k++){var x=-.45+k/24*.9;pts.push(new THREE.Vector3(x,Math.sin(k*1.9)*.12,Math.cos(k*2.3)*.06));}
+  m.add(mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),80,.035,8),M('#ffd0b8')));
+  [-.3,-.12,.06,.24].forEach(function(x,i){var c=mesh(new THREE.TorusGeometry(.17,.03,8,20),M('#ffb48f'),[x,0,0]);c.rotation.y=Math.PI/2;c.scale.set(1,1,1);m.add(c);});
+  gm.add(m);});
+
+/* RER */
+var gr=reg('rer',new THREE.Group());gr.position.copy(NUC);
+var ribPts=[];
+[1.3,1.45,1.6,1.75].forEach(function(r,i){
+  var ph=1.8-i*.08;
+  gr.add(mesh(new THREE.SphereGeometry(r,48,24,Math.PI-ph/2,ph,.5+i*.04,2.25-i*.08),M(PARTS.rer.c,{side:THREE.DoubleSide,roughness:.55}),null,null));
+  for(var k=0;k<45;k++){var phi=Math.PI-ph/2+rand()*ph,th=.55+i*.04+rand()*(2.1-i*.08);
+    ribPts.push([-(r+.02)*Math.cos(phi)*Math.sin(th),(r+.02)*Math.cos(th),(r+.02)*Math.sin(phi)*Math.sin(th)]);}
+});
+var rb=new THREE.InstancedMesh(new THREE.SphereGeometry(.035,8,6),M('#2a1840'),ribPts.length);
+var dm=new THREE.Object3D();ribPts.forEach(function(p,i){dm.position.set(p[0],p[1],p[2]);dm.updateMatrix();rb.setMatrixAt(i,dm.matrix);});gr.add(rb);
+
+/* REL */
+var gl=reg('rel',new THREE.Group());
+function wig(x0,y0,z0,ex,ey,ez,seed){var r=rng(seed),pts=[];for(var k=0;k<=8;k++){var t=k/8;pts.push(new THREE.Vector3(x0+(ex-x0)*t+(r()-.5)*.35,y0+(ey-y0)*t+(r()-.5)*.35,z0+(ez-z0)*t+(r()-.5)*.35));}return new THREE.CatmullRomCurve3(pts);}
+[[-1.4,-1.5,.2,.2,-1.3,.4,1],[-1.2,-1.2,-.4,.3,-1.6,-.2,2],[-1.5,-1.7,.6,.0,-1.2,.9,3],[-.9,-1.0,.3,-.2,-1.8,-.4,4]].forEach(function(a){
+  gl.add(mesh(new THREE.TubeGeometry(wig.apply(null,a),60,.075,8),M(PARTS.rel.c)));});
+
+/* Golgi */
+var gg=reg('golgi',new THREE.Group());gg.position.set(1.6,-.9,.4);gg.rotation.set(.3,0,.6);
+for(var i=0;i<5;i++){gg.add(mesh(new THREE.SphereGeometry(.95-i*.07,36,10,0,Math.PI*2,0,.95),M(PARTS.golgi.c,{side:THREE.DoubleSide}),[0,i*.16-.3,0],[1,.4,1]));}
+for(var i=0;i<7;i++){var a=i/7*Math.PI*2;gg.add(mesh(new THREE.SphereGeometry(.09,12,10),M('#ffd68a'),[Math.cos(a)*(1.0+rand()*.2),(rand()-.3)*.6,Math.sin(a)*(1.0+rand()*.2)]));}
+
+/* Lisosomas */
+var gs=reg('liso',new THREE.Group());
+[[2.0,.6,-.4],[-.2,-1.7,1.2],[1.2,1.7,-.5],[-2.1,.6,1.1],[.3,1.5,1.5]].forEach(function(p){gs.add(mesh(new THREE.SphereGeometry(.17,18,14),M(PARTS.liso.c),p));});
+
+/* Centriolos */
+var gc=reg('centri',new THREE.Group());gc.position.set(.9,1.45,-.4);gc.rotation.set(.3,.5,0);
+[0,1].forEach(function(i){var c=new THREE.Group();if(i){c.rotation.z=Math.PI/2;c.position.set(.12,0,.45);}
+  c.add(mesh(new THREE.CylinderGeometry(.13,.13,.55,18,1,true),M(PARTS.centri.c,{side:THREE.DoubleSide,transparent:true,opacity:.8})));
+  for(var k=0;k<9;k++){var a=k/9*Math.PI*2;c.add(mesh(new THREE.CylinderGeometry(.018,.018,.57,6),M('#d5f6ff'),[Math.cos(a)*.13,0,Math.sin(a)*.13]));}
+  gc.add(c);});
+
+/* Vacuolas */
+var gv=reg('vacu',new THREE.Group());
+[[-1.0,-.6,-1.5,.3],[1.9,-.2,1.0,.24]].forEach(function(p){gv.add(mesh(new THREE.SphereGeometry(p[3],24,18),M(PARTS.vacu.c,{transparent:true,opacity:.5,depthWrite:false}),[p[0],p[1],p[2]]));});
+
+/* Ribosomas libres */
+var fr=[];var tries=0;while(fr.length<130&&tries<5000){tries++;var p=new THREE.Vector3((rand()*2-1)*2.7,(rand()*2-1)*2.3,(rand()*2-1)*2.6);
+  if(p.x*p.x/(CELL.x*CELL.x)+p.y*p.y/(CELL.y*CELL.y)+p.z*p.z/(CELL.z*CELL.z)>.7)continue;
+  if(p.distanceTo(NUC)<1.9)continue;fr.push(p);}
+var gf=reg('ribo',new THREE.Group());
+var ri=new THREE.InstancedMesh(new THREE.SphereGeometry(.045,8,6),M(PARTS.ribo.c),fr.length);
+fr.forEach(function(p,i){dm.position.copy(p);dm.updateMatrix();ri.setMatrixAt(i,dm.matrix);});gf.add(ri);
+
+/* Controles */
+var rotX=.15,rotY=-.5,zoom=11,autoSpin=true;
+var DEF={rx:.15,ry:-.5,z:11};
+var pointers={},moved=0,pinch0=0,zoom0=0,down=null;
+var cv=renderer.domElement;
+cv.addEventListener('pointerdown',function(e){cv.setPointerCapture(e.pointerId);pointers[e.pointerId]={x:e.clientX,y:e.clientY};moved=0;down={x:e.clientX,y:e.clientY};
+  var ids=Object.keys(pointers);if(ids.length==2){var a=pointers[ids[0]],b=pointers[ids[1]];pinch0=Math.hypot(a.x-b.x,a.y-b.y);zoom0=zoom;}});
+cv.addEventListener('pointermove',function(e){var p=pointers[e.pointerId];if(!p)return;var ids=Object.keys(pointers);
+  if(ids.length==1){var dx=e.clientX-p.x,dy=e.clientY-p.y;moved+=Math.abs(dx)+Math.abs(dy);rotY+=dx*.008;rotX=Math.max(-1.4,Math.min(1.4,rotX+dy*.008));}
+  p.x=e.clientX;p.y=e.clientY;
+  if(ids.length==2){var a=pointers[ids[0]],b=pointers[ids[1]];var d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch0)zoom=clampZ(zoom0*pinch0/d);moved+=10;}});
+function up(e){delete pointers[e.pointerId];if(Object.keys(pointers).length==0&&down&&moved<8){pick(e.clientX,e.clientY);}if(Object.keys(pointers).length<2)pinch0=0;}
+cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',function(e){delete pointers[e.pointerId];});
+cv.addEventListener('wheel',function(e){e.preventDefault();zoom=clampZ(zoom*(1+e.deltaY*.001));},{passive:false});
+function clampZ(z){return Math.max(5.5,Math.min(16,z));}
+
+/* Selección */
+var ray=new THREE.Raycaster();
+function idOf(o){while(o){if(o.userData&&o.userData.id)return o.userData.id;o=o.parent;}return null;}
+function pick(x,y){
+  var v=new THREE.Vector2(x/innerWidth*2-1,-(y/innerHeight)*2+1);ray.setFromCamera(v,camera);
+  var hits=ray.intersectObjects(cell.children,true),solid=null,shell=null;
+  for(var i=0;i<hits.length;i++){var h=hits[i];if(h.object.userData.shell){if(!shell)shell=h;}else{solid=h;break;}}
+  var h=solid||shell;if(h){select(idOf(h.object));}else{select(null);}
+}
+var card=document.getElementById('card');
+function select(id){
+  selected=id;
+  document.querySelectorAll('.chip').forEach(function(c){c.classList.toggle('sel',c.dataset.id===id);});
+  if(!id){card.classList.add('hide');return;}
+  var P=PARTS[id];document.getElementById('cName').textContent=P.n;document.getElementById('cDot').style.background=P.c;
+  document.getElementById('cFun').textContent=P.f;document.getElementById('cFact').textContent='Dato curioso: '+P.d;
+  card.classList.remove('hide');
+  var ch=document.querySelector('.chip[data-id="'+id+'"]');if(ch&&ch.scrollIntoView)ch.scrollIntoView({inline:'center',block:'nearest',behavior:'smooth'});
+}
+document.getElementById('cardX').onclick=function(){select(null);};
+
+var bar=document.getElementById('bar');
+ORDER.forEach(function(id){var b=document.createElement('button');b.className='chip';b.dataset.id=id;b.innerHTML='<i style="background:'+PARTS[id].c+'"></i>'+PARTS[id].n;b.onclick=function(){select(selected===id?null:id);};bar.appendChild(b);});
+
+var bCut=document.getElementById('bCut'),bSpin=document.getElementById('bSpin');
+bCut.onclick=function(){var on=memMat.clippingPlanes.length===0;memMat.clippingPlanes=on?[worldPlane]:[];memMat.opacity=on?.4:.22;bCut.classList.toggle('on',on);};
+bSpin.onclick=function(){autoSpin=!autoSpin;bSpin.classList.toggle('on',autoSpin);};
+document.getElementById('bReset').onclick=function(){rotX=DEF.rx;rotY=DEF.ry;zoom=DEF.z;select(null);};
+
+function resize(){var w=innerWidth,h=innerHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();DEF.z=w/h<.8?14:11;}
+addEventListener('resize',resize);resize();zoom=DEF.z;
+
+var t0=performance.now(),cz=zoom;
+function frame(t){
+  requestAnimationFrame(frame);
+  var dt=(t-t0)/1000;t0=t;
+  if(autoSpin&&Object.keys(pointers).length==0)rotY+=dt*.25;
+  cell.rotation.set(rotX,rotY,0);cz+=(zoom-cz)*.12;camera.position.set(0,0,cz);camera.lookAt(0,0,0);
+  cell.updateMatrixWorld(true);worldPlane.copy(clipPlane).applyMatrix4(cell.matrixWorld);
+  var s=t*.003;
+  Object.keys(groups).forEach(function(id){var on=id===selected,gp=groups[id];gp.traverse(function(o){if(o.material&&o.material.emissive){var tgt=on?.35+.15*Math.sin(s*2):0;o.material.emissiveIntensity+=(tgt-o.material.emissiveIntensity)*.2;}});});
+  renderer.render(scene,camera);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
